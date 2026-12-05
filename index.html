@@ -10,7 +10,7 @@
       --pico-font-size: 120%;
     }
 
-    button, select, textarea {
+    button, select, textarea, input[type="file"] {
       min-height: 3.5rem;
       font-weight: 600;
     }
@@ -28,7 +28,8 @@
 
     html.high-contrast button,
     html.high-contrast textarea,
-    html.high-contrast select {
+    html.high-contrast select,
+    html.high-contrast input {
       border: 2px solid #FFFF00 !important;
     }
 
@@ -71,10 +72,21 @@
       <progress id="progress-bar" value="0" max="100" hidden aria-label="Progreso de descarga"></progress>
     </section>
 
-    <section aria-labelledby="sec-prueba">
-      <h2 id="sec-prueba">2. Prueba de lectura</h2>
-      <label for="sample-text">Texto para escuchar:</label>
-      <textarea id="sample-text" rows="4">Hola. Esta es una prueba de lectura en voz alta funcionando cien por ciento sin conexión a internet desde el navegador.</textarea>
+    <section aria-labelledby="sec-pdf">
+      <h2 id="sec-pdf">2. Cargar archivo PDF</h2>
+      <label for="pdf-upload">Seleccioná un documento PDF de tu dispositivo:</label>
+      <input type="file" id="pdf-upload" accept="application/pdf">
+
+      <div id="page-controls" class="grid" hidden>
+        <button id="btn-prev-page" class="secondary outline">Página anterior</button>
+        <button id="btn-next-page" class="secondary outline">Página siguiente</button>
+      </div>
+    </section>
+
+    <section aria-labelledby="sec-lectura">
+      <h2 id="sec-lectura">3. Lectura</h2>
+      <label for="sample-text" id="text-label">Texto para escuchar:</label>
+      <textarea id="sample-text" rows="6">Hola. Subí un archivo PDF arriba o escribí acá el texto que querés escuchar sin conexión a internet.</textarea>
 
       <button id="btn-speak" disabled>Escuchar texto</button>
     </section>
@@ -84,15 +96,28 @@
 
   <script type="module">
     import * as tts from 'https://esm.sh/@diffusionstudio/vits-web';
+    import * as pdfjsLib from 'https://esm.sh/pdfjs-dist@4.4.168';
+
+    // Configurar worker de PDF.js por CDN
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://esm.sh/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 
     const btnContrast = document.getElementById('btn-contrast');
     const statusBox = document.getElementById('status');
     const voiceSelect = document.getElementById('voice-select');
     const btnDownload = document.getElementById('btn-download');
     const progressBar = document.getElementById('progress-bar');
+    const pdfUpload = document.getElementById('pdf-upload');
+    const pageControls = document.getElementById('page-controls');
+    const btnPrevPage = document.getElementById('btn-prev-page');
+    const btnNextPage = document.getElementById('btn-next-page');
+    const textLabel = document.getElementById('text-label');
     const sampleText = document.getElementById('sample-text');
     const btnSpeak = document.getElementById('btn-speak');
     const audioPlayer = document.getElementById('audio-player');
+
+    let pdfDoc = null;
+    let currentPage = 1;
+    let currentAudioUrl = null;
 
     function notify(message, vibratePattern = [50]) {
       statusBox.textContent = `Estado: ${message}`;
@@ -101,22 +126,14 @@
       }
     }
 
-    // Cargar catálogo real de voces en español desde la librería
+    // Cargar catálogo completo de voces en español (sin filtrar MLS)
     async function loadSpanishVoices() {
       try {
         const allVoices = await tts.voices();
         const storedVoices = await tts.stored();
-
-        // Filtrar todas las voces cuyo código empiece con "es_"
         const spanishVoices = allVoices.filter(v => v.key.startsWith('es_'));
 
         voiceSelect.innerHTML = '';
-
-        if (spanishVoices.length === 0) {
-          voiceSelect.innerHTML = '<option value="">No se encontraron voces en español</option>';
-          notify('No se pudieron listar las voces. Revisá tu conexión.');
-          return;
-        }
 
         spanishVoices.forEach(voice => {
           const option = document.createElement('option');
@@ -125,6 +142,12 @@
           option.textContent = `${voice.name} (${voice.language.name_native} - ${voice.quality})${isSaved}`;
           voiceSelect.appendChild(option);
         });
+
+        // Si ya tenés sharvard o ald descargada, seleccionarla por defecto
+        const firstSaved = spanishVoices.find(v => storedVoices.includes(v.key));
+        if (firstSaved) {
+          voiceSelect.value = firstSaved.key;
+        }
 
         voiceSelect.disabled = false;
         btnDownload.disabled = false;
@@ -135,7 +158,6 @@
       }
     }
 
-    // Revisar si la voz elegida ya está guardada offline
     async function checkSelectedVoiceStatus() {
       const selectedKey = voiceSelect.value;
       if (!selectedKey) return;
@@ -144,7 +166,7 @@
       if (storedVoices.includes(selectedKey)) {
         btnSpeak.disabled = false;
         btnDownload.textContent = 'Voz ya descargada (Volver a descargar)';
-        notify('Esta voz ya está lista en tu teléfono. Podés usarla sin internet.');
+        notify('Voz lista offline. Subí un PDF o tocá "Escuchar texto".');
       } else {
         btnSpeak.disabled = true;
         btnDownload.textContent = 'Descargar y preparar voz';
@@ -168,7 +190,7 @@
       progressBar.hidden = false;
       progressBar.value = 0;
 
-      notify('Descargando modelo en la memoria del navegador. Por favor esperá...');
+      notify('Descargando modelo en la memoria del navegador...');
 
       try {
         await tts.download(voiceId, (progress) => {
@@ -179,9 +201,9 @@
           }
         });
 
-        await loadSpanishVoices(); // Actualiza la etiqueta [Descargada]
+        await loadSpanishVoices();
         btnSpeak.disabled = false;
-        notify('¡Voz descargada y verificada! Ya podés probar la lectura offline.', [100, 50, 100]);
+        notify('¡Voz descargada! Ya podés cargar un PDF y escucharlo.', [100, 50, 100]);
       } catch (error) {
         console.error(error);
         notify(`Error al descargar: ${error.message}`, [300]);
@@ -192,10 +214,70 @@
       }
     });
 
+    // Leer y extraer texto de una página específica del PDF
+    async function renderPdfPage(pageNum) {
+      if (!pdfDoc) return;
+      notify(`Extrayendo texto de la página ${pageNum} de ${pdfDoc.numPages}...`);
+
+      try {
+        const page = await pdfDoc.getPage(pageNum);
+        const textContent = await page.getTextContent();
+        const pageText = textContent.items
+          .map(item => item.str)
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        sampleText.value = pageText || '(Esta página no contiene texto seleccionable, puede ser una imagen escaneada).';
+        textLabel.textContent = `Texto de la página ${pageNum} de ${pdfDoc.numPages}:`;
+        btnPrevPage.disabled = pageNum <= 1;
+        btnNextPage.disabled = pageNum >= pdfDoc.numPages;
+
+        notify(`Página ${pageNum} de ${pdfDoc.numPages} cargada. Tocá "Escuchar texto".`, [60]);
+      } catch (error) {
+        console.error(error);
+        notify(`Error al leer la página: ${error.message}`, [300]);
+      }
+    }
+
+    // Manejar la subida del archivo PDF
+    pdfUpload.addEventListener('change', async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      notify(`Abriendo "${file.name}"...`);
+
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        pdfDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        currentPage = 1;
+        pageControls.hidden = false;
+        await renderPdfPage(currentPage);
+      } catch (error) {
+        console.error(error);
+        notify(`No se pudo abrir el PDF: ${error.message}`, [300]);
+      }
+    });
+
+    btnPrevPage.addEventListener('click', () => {
+      if (currentPage > 1) {
+        currentPage--;
+        renderPdfPage(currentPage);
+      }
+    });
+
+    btnNextPage.addEventListener('click', () => {
+      if (pdfDoc && currentPage < pdfDoc.numPages) {
+        currentPage++;
+        renderPdfPage(currentPage);
+      }
+    });
+
+    // Generar audio del texto cargado
     btnSpeak.addEventListener('click', async () => {
       const text = sampleText.value.trim();
       if (!text) {
-        notify('Escribí algún texto primero.');
+        notify('No hay texto para leer.');
         return;
       }
 
@@ -210,10 +292,14 @@
           voiceId: voiceId
         });
 
-        const audioUrl = URL.createObjectURL(wavBlob);
-        audioPlayer.src = audioUrl;
+        if (currentAudioUrl) {
+          URL.revokeObjectURL(currentAudioUrl);
+        }
+
+        currentAudioUrl = URL.createObjectURL(wavBlob);
+        audioPlayer.src = currentAudioUrl;
         await audioPlayer.play();
-        notify('Reproduciendo audio.', [50]);
+        notify(`Reproduciendo página ${currentPage}.`, [50]);
       } catch (error) {
         console.error(error);
         notify(`Error al generar el audio: ${error.message}`, [300]);
@@ -223,7 +309,6 @@
       }
     });
 
-    // Iniciar carga al abrir la página
     loadSpanishVoices();
   </script>
 </body>
