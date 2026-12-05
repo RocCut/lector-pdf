@@ -3,11 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Lector Accesible Offline - Prueba de Voz</title>
-  <!-- Pico CSS v2 por CDN -->
+  <title>Lectura PDF - Lector Accesible Offline</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
   <style>
-    /* Ajustes pensados para baja visión y pantallas táctiles */
     :root {
       --pico-font-size: 120%;
     }
@@ -17,7 +15,6 @@
       font-weight: 600;
     }
 
-    /* Modo Alto Contraste (Negro puro + Amarillo brillante) */
     html.high-contrast {
       --pico-background-color: #000000;
       --pico-card-background-color: #000000;
@@ -35,7 +32,6 @@
       border: 2px solid #FFFF00 !important;
     }
 
-    /* Foco bien visible para navegación por teclado */
     :focus-visible {
       outline: 4px solid #00E5FF !important;
       outline-offset: 3px;
@@ -53,28 +49,25 @@
 <body>
   <main class="container">
     <header>
-      <h1>Lector de Voz Offline</h1>
+      <h1>Lectura PDF</h1>
       <p>Herramienta accesible para lectura sin conexión a internet.</p>
       <button id="btn-contrast" class="outline" aria-pressed="false">
         Activar Alto Contraste
       </button>
     </header>
 
-    <!-- Región ARIA: TalkBack / NVDA leerá automáticamente cualquier cambio aquí -->
     <div id="status" class="status-box" role="status" aria-live="polite">
-      Estado: Listo para descargar el modelo de voz (solo la primera vez).
+      Estado: Cargando catálogo de voces disponibles...
     </div>
 
     <section aria-labelledby="sec-voz">
       <h2 id="sec-voz">1. Configuración de voz</h2>
       <label for="voice-select">Elegí una voz en español:</label>
-      <select id="voice-select">
-        <option value="es_AR-daniela-high">Daniela (Argentina - Alta calidad)</option>
-        <option value="es_ES-sharvard-medium">Sharvard (España - Media)</option>
-        <option value="es_MX-ald-medium">Ald (México - Media)</option>
+      <select id="voice-select" disabled>
+        <option value="">Buscando voces...</option>
       </select>
 
-      <button id="btn-download">Descargar y preparar voz</button>
+      <button id="btn-download" disabled>Descargar y preparar voz</button>
       <progress id="progress-bar" value="0" max="100" hidden aria-label="Progreso de descarga"></progress>
     </section>
 
@@ -86,7 +79,6 @@
       <button id="btn-speak" disabled>Escuchar texto</button>
     </section>
 
-    <!-- Reproductor nativo accesible -->
     <audio id="audio-player" controls style="width: 100%; margin-top: 1rem;" aria-label="Reproductor de audio generado"></audio>
   </main>
 
@@ -102,7 +94,6 @@
     const btnSpeak = document.getElementById('btn-speak');
     const audioPlayer = document.getElementById('audio-player');
 
-    // Función auxiliar para feedback táctil y visual
     function notify(message, vibratePattern = [50]) {
       statusBox.textContent = `Estado: ${message}`;
       if ('vibrate' in navigator) {
@@ -110,7 +101,59 @@
       }
     }
 
-    // 1. Alternar modo Alto Contraste
+    // Cargar catálogo real de voces en español desde la librería
+    async function loadSpanishVoices() {
+      try {
+        const allVoices = await tts.voices();
+        const storedVoices = await tts.stored();
+
+        // Filtrar todas las voces cuyo código empiece con "es_"
+        const spanishVoices = allVoices.filter(v => v.key.startsWith('es_'));
+
+        voiceSelect.innerHTML = '';
+
+        if (spanishVoices.length === 0) {
+          voiceSelect.innerHTML = '<option value="">No se encontraron voces en español</option>';
+          notify('No se pudieron listar las voces. Revisá tu conexión.');
+          return;
+        }
+
+        spanishVoices.forEach(voice => {
+          const option = document.createElement('option');
+          option.value = voice.key;
+          const isSaved = storedVoices.includes(voice.key) ? ' [Descargada]' : '';
+          option.textContent = `${voice.name} (${voice.language.name_native} - ${voice.quality})${isSaved}`;
+          voiceSelect.appendChild(option);
+        });
+
+        voiceSelect.disabled = false;
+        btnDownload.disabled = false;
+        checkSelectedVoiceStatus();
+      } catch (error) {
+        console.error(error);
+        notify(`Error al cargar el catálogo: ${error.message}`, [300]);
+      }
+    }
+
+    // Revisar si la voz elegida ya está guardada offline
+    async function checkSelectedVoiceStatus() {
+      const selectedKey = voiceSelect.value;
+      if (!selectedKey) return;
+
+      const storedVoices = await tts.stored();
+      if (storedVoices.includes(selectedKey)) {
+        btnSpeak.disabled = false;
+        btnDownload.textContent = 'Voz ya descargada (Volver a descargar)';
+        notify('Esta voz ya está lista en tu teléfono. Podés usarla sin internet.');
+      } else {
+        btnSpeak.disabled = true;
+        btnDownload.textContent = 'Descargar y preparar voz';
+        notify('Voz seleccionada. Tocá "Descargar y preparar voz" para guardarla.');
+      }
+    }
+
+    voiceSelect.addEventListener('change', checkSelectedVoiceStatus);
+
     btnContrast.addEventListener('click', () => {
       const isHigh = document.documentElement.classList.toggle('high-contrast');
       btnContrast.setAttribute('aria-pressed', isHigh);
@@ -118,7 +161,6 @@
       notify(isHigh ? 'Modo alto contraste activado.' : 'Modo oscuro estándar activado.');
     });
 
-    // 2. Descargar y guardar el modelo de voz en el navegador (OPFS)
     btnDownload.addEventListener('click', async () => {
       const voiceId = voiceSelect.value;
       btnDownload.disabled = true;
@@ -126,7 +168,7 @@
       progressBar.hidden = false;
       progressBar.value = 0;
 
-      notify('Descargando voz en la memoria del navegador. Por favor esperá...');
+      notify('Descargando modelo en la memoria del navegador. Por favor esperá...');
 
       try {
         await tts.download(voiceId, (progress) => {
@@ -137,18 +179,19 @@
           }
         });
 
+        await loadSpanishVoices(); // Actualiza la etiqueta [Descargada]
         btnSpeak.disabled = false;
-        notify('¡Voz descargada y guardada! Ya podés desconectar internet y probar la lectura.', [100, 50, 100]);
+        notify('¡Voz descargada y verificada! Ya podés probar la lectura offline.', [100, 50, 100]);
       } catch (error) {
         console.error(error);
-        notify(`Error al descargar la voz: ${error.message}. Probá con otra voz de la lista.`, [300]);
+        notify(`Error al descargar: ${error.message}`, [300]);
       } finally {
         btnDownload.disabled = false;
         btnDownload.removeAttribute('aria-busy');
+        progressBar.hidden = true;
       }
     });
 
-    // 3. Sintetizar texto a audio WAV offline
     btnSpeak.addEventListener('click', async () => {
       const text = sampleText.value.trim();
       if (!text) {
@@ -179,6 +222,9 @@
         btnSpeak.removeAttribute('aria-busy');
       }
     });
+
+    // Iniciar carga al abrir la página
+    loadSpanishVoices();
   </script>
 </body>
 </html>
