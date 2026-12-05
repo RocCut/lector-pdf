@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lector Accesible Offline - Prueba de Voz</title>
+  <!-- Pico CSS v2 por CDN -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <style>
+    /* Ajustes pensados para baja visión y pantallas táctiles */
+    :root {
+      --pico-font-size: 120%;
+    }
+
+    button, select, textarea {
+      min-height: 3.5rem;
+      font-weight: 600;
+    }
+
+    /* Modo Alto Contraste (Negro puro + Amarillo brillante) */
+    html.high-contrast {
+      --pico-background-color: #000000;
+      --pico-card-background-color: #000000;
+      --pico-color: #FFFF00;
+      --pico-primary: #FFFF00;
+      --pico-primary-background: #FFFF00;
+      --pico-primary-inverse: #000000;
+      --pico-muted-color: #FFFFFF;
+      --pico-muted-border-color: #FFFF00;
+    }
+
+    html.high-contrast button,
+    html.high-contrast textarea,
+    html.high-contrast select {
+      border: 2px solid #FFFF00 !important;
+    }
+
+    /* Foco bien visible para navegación por teclado */
+    :focus-visible {
+      outline: 4px solid #00E5FF !important;
+      outline-offset: 3px;
+    }
+
+    .status-box {
+      padding: 1rem;
+      border-radius: var(--pico-border-radius);
+      border: 2px solid var(--pico-muted-border-color);
+      margin-bottom: 1.5rem;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <h1>Lector de Voz Offline</h1>
+      <p>Herramienta accesible para lectura sin conexión a internet.</p>
+      <button id="btn-contrast" class="outline" aria-pressed="false">
+        Activar Alto Contraste
+      </button>
+    </header>
+
+    <!-- Región ARIA: TalkBack / NVDA leerá automáticamente cualquier cambio aquí -->
+    <div id="status" class="status-box" role="status" aria-live="polite">
+      Estado: Listo para descargar el modelo de voz (solo la primera vez).
+    </div>
+
+    <section aria-labelledby="sec-voz">
+      <h2 id="sec-voz">1. Configuración de voz</h2>
+      <label for="voice-select">Elegí una voz en español:</label>
+      <select id="voice-select">
+        <option value="es_AR-daniela-high">Daniela (Argentina - Alta calidad)</option>
+        <option value="es_ES-sharvard-medium">Sharvard (España - Media)</option>
+        <option value="es_MX-ald-medium">Ald (México - Media)</option>
+      </select>
+
+      <button id="btn-download">Descargar y preparar voz</button>
+      <progress id="progress-bar" value="0" max="100" hidden aria-label="Progreso de descarga"></progress>
+    </section>
+
+    <section aria-labelledby="sec-prueba">
+      <h2 id="sec-prueba">2. Prueba de lectura</h2>
+      <label for="sample-text">Texto para escuchar:</label>
+      <textarea id="sample-text" rows="4">Hola. Esta es una prueba de lectura en voz alta funcionando cien por ciento sin conexión a internet desde el navegador.</textarea>
+
+      <button id="btn-speak" disabled>Escuchar texto</button>
+    </section>
+
+    <!-- Reproductor nativo accesible -->
+    <audio id="audio-player" controls style="width: 100%; margin-top: 1rem;" aria-label="Reproductor de audio generado"></audio>
+  </main>
+
+  <script type="module">
+    import * as tts from 'https://esm.sh/@diffusionstudio/vits-web';
+
+    const btnContrast = document.getElementById('btn-contrast');
+    const statusBox = document.getElementById('status');
+    const voiceSelect = document.getElementById('voice-select');
+    const btnDownload = document.getElementById('btn-download');
+    const progressBar = document.getElementById('progress-bar');
+    const sampleText = document.getElementById('sample-text');
+    const btnSpeak = document.getElementById('btn-speak');
+    const audioPlayer = document.getElementById('audio-player');
+
+    // Función auxiliar para feedback táctil y visual
+    function notify(message, vibratePattern = [50]) {
+      statusBox.textContent = `Estado: ${message}`;
+      if ('vibrate' in navigator) {
+        navigator.vibrate(vibratePattern);
+      }
+    }
+
+    // 1. Alternar modo Alto Contraste
+    btnContrast.addEventListener('click', () => {
+      const isHigh = document.documentElement.classList.toggle('high-contrast');
+      btnContrast.setAttribute('aria-pressed', isHigh);
+      btnContrast.textContent = isHigh ? 'Desactivar Alto Contraste' : 'Activar Alto Contraste';
+      notify(isHigh ? 'Modo alto contraste activado.' : 'Modo oscuro estándar activado.');
+    });
+
+    // 2. Descargar y guardar el modelo de voz en el navegador (OPFS)
+    btnDownload.addEventListener('click', async () => {
+      const voiceId = voiceSelect.value;
+      btnDownload.disabled = true;
+      btnDownload.setAttribute('aria-busy', 'true');
+      progressBar.hidden = false;
+      progressBar.value = 0;
+
+      notify('Descargando voz en la memoria del navegador. Por favor esperá...');
+
+      try {
+        await tts.download(voiceId, (progress) => {
+          if (progress.total) {
+            const percent = Math.round((progress.loaded * 100) / progress.total);
+            progressBar.value = percent;
+            statusBox.textContent = `Estado: Descargando modelo... ${percent}%`;
+          }
+        });
+
+        btnSpeak.disabled = false;
+        notify('¡Voz descargada y guardada! Ya podés desconectar internet y probar la lectura.', [100, 50, 100]);
+      } catch (error) {
+        console.error(error);
+        notify(`Error al descargar la voz: ${error.message}. Probá con otra voz de la lista.`, [300]);
+      } finally {
+        btnDownload.disabled = false;
+        btnDownload.removeAttribute('aria-busy');
+      }
+    });
+
+    // 3. Sintetizar texto a audio WAV offline
+    btnSpeak.addEventListener('click', async () => {
+      const text = sampleText.value.trim();
+      if (!text) {
+        notify('Escribí algún texto primero.');
+        return;
+      }
+
+      const voiceId = voiceSelect.value;
+      btnSpeak.disabled = true;
+      btnSpeak.setAttribute('aria-busy', 'true');
+      notify('Generando audio en tu dispositivo...');
+
+      try {
+        const wavBlob = await tts.predict({
+          text: text,
+          voiceId: voiceId
+        });
+
+        const audioUrl = URL.createObjectURL(wavBlob);
+        audioPlayer.src = audioUrl;
+        await audioPlayer.play();
+        notify('Reproduciendo audio.', [50]);
+      } catch (error) {
+        console.error(error);
+        notify(`Error al generar el audio: ${error.message}`, [300]);
+      } finally {
+        btnSpeak.disabled = false;
+        btnSpeak.removeAttribute('aria-busy');
+      }
+    });
+  </script>
+</body>
+</html>
